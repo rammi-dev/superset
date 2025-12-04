@@ -18,7 +18,7 @@
 ######################################################################
 # Node stage to deal with static asset construction
 ######################################################################
-ARG PY_VER=3.11.13-slim-bookworm
+ARG PY_VER=registry.access.redhat.com/ubi9/python-311
 
 # If BUILDPLATFORM is null, set it to 'amd64' (or leave as is otherwise).
 ARG BUILDPLATFORM=${BUILDPLATFORM:-amd64}
@@ -29,7 +29,7 @@ ARG BUILD_TRANSLATIONS="false"
 ######################################################################
 # superset-node-ci used as a base for building frontend assets and CI
 ######################################################################
-FROM --platform=${BUILDPLATFORM} node:20-bookworm-slim AS superset-node-ci
+FROM --platform=${BUILDPLATFORM} registry.access.redhat.com/ubi9/nodejs-20 AS superset-node-ci
 ARG BUILD_TRANSLATIONS
 ENV BUILD_TRANSLATIONS=${BUILD_TRANSLATIONS}
 ARG DEV_MODE="false"           # Skip frontend build in dev mode
@@ -40,7 +40,8 @@ COPY docker/ /app/docker/
 ARG NPM_BUILD_CMD="build"
 
 # Install system dependencies required for node-gyp
-RUN /app/docker/apt-install.sh build-essential python3 zstd
+USER root
+RUN /app/docker/dnf-install.sh gcc gcc-c++ make python3 zstd
 
 # Define environment variables for frontend build
 ENV BUILD_CMD=${NPM_BUILD_CMD} \
@@ -101,11 +102,12 @@ RUN if [ "$BUILD_TRANSLATIONS" = "true" ]; then \
 ######################################################################
 # Base python layer
 ######################################################################
-FROM python:${PY_VER} AS python-base
+FROM ${PY_VER} AS python-base
 
 ARG SUPERSET_HOME="/app/superset_home"
 ENV SUPERSET_HOME=${SUPERSET_HOME}
 
+USER root
 RUN mkdir -p $SUPERSET_HOME
 RUN useradd --user-group -d ${SUPERSET_HOME} -m --no-log-init --shell /bin/bash superset \
     && chmod -R 1777 $SUPERSET_HOME \
@@ -114,10 +116,14 @@ RUN useradd --user-group -d ${SUPERSET_HOME} -m --no-log-init --shell /bin/bash 
 # Some bash scripts needed throughout the layers
 COPY --chmod=755 docker/*.sh /app/docker/
 
-RUN pip install --no-cache-dir --upgrade uv
+# Ensure python3.11 is the default python
+RUN alternatives --set python3 /usr/bin/python3.11 || true
+ENV PATH="/usr/bin:${PATH}"
+
+RUN python3.11 -m pip install --no-cache-dir --upgrade uv
 
 # Using uv as it's faster/simpler than pip
-RUN uv venv /app/.venv
+RUN python3.11 -m uv venv /app/.venv
 ENV PATH="/app/.venv/bin:${PATH}"
 
 ######################################################################
@@ -188,13 +194,13 @@ COPY scripts/check-env.py scripts/
 COPY --chmod=755 ./docker/entrypoints/run-server.sh /usr/bin/
 
 # Some debian libs
-RUN /app/docker/apt-install.sh \
+RUN /app/docker/dnf-install.sh \
       curl \
-      libsasl2-dev \
-      libsasl2-modules-gssapi-mit \
-      libpq-dev \
-      libecpg-dev \
-      libldap2-dev
+      cyrus-sasl-devel \
+      cyrus-sasl-gssapi \
+      libpq-devel \
+      openldap-devel \
+      openssl-devel
 
 # Copy compiled things from previous stages
 COPY --from=superset-node /app/superset/static/assets superset/static/assets
@@ -234,10 +240,10 @@ USER superset
 FROM python-common AS dev
 
 # Debian libs needed for dev
-RUN /app/docker/apt-install.sh \
+RUN /app/docker/dnf-install.sh \
     git \
-    pkg-config \
-    default-libmysqlclient-dev
+    pkgconf-pkg-config \
+    mariadb-connector-c-devel
 
 # Copy development requirements and install them
 COPY requirements/*.txt requirements/

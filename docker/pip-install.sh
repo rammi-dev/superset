@@ -39,9 +39,16 @@ done
 
 # Install build-essential if required
 if $REQUIRES_BUILD_ESSENTIAL; then
-  echo "Installing build-essential for package builds..."
-  apt-get update -qq \
-    && apt-get install -yqq --no-install-recommends build-essential
+  echo "Installing build dependencies..."
+  if command -v apt-get &> /dev/null; then
+    apt-get update -qq \
+      && apt-get install -yqq --no-install-recommends build-essential
+  elif command -v dnf &> /dev/null; then
+    dnf install -y gcc gcc-c++ make
+  else
+    echo "Error: Neither apt-get nor dnf found" >&2
+    exit 1
+  fi
 fi
 
 # Choose whether to use pip cache
@@ -55,10 +62,16 @@ fi
 
 # Remove build-essential if it was installed
 if $REQUIRES_BUILD_ESSENTIAL; then
-  echo "Removing build-essential to keep the image lean..."
-  apt-get autoremove -yqq --purge build-essential \
-    && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+  echo "Removing build dependencies to keep the image lean..."
+  if command -v apt-get &> /dev/null; then
+    apt-get autoremove -yqq --purge build-essential \
+      && apt-get clean \
+      && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*
+  elif command -v dnf &> /dev/null; then
+    dnf remove -y gcc gcc-c++ make \
+      && dnf clean all \
+      && rm -rf /var/cache/dnf
+  fi
 fi
 
 echo "Python packages installed successfully."
